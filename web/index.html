@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PermGraph IAM — Least-Privilege &amp; Escalation Graph Auditor</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 6v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V6l-9-4z"/>
+            <circle cx="12" cy="11" r="2.5"/>
+            <path d="M12 13.5V17"/>
+          </svg>
+        </div>
+        <div>
+          <h1>PermGraph IAM</h1>
+          <p class="subtitle">Zero-Dependency Cloud IAM Least-Privilege &amp; Privilege-Escalation Graph Auditor</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="control-group">
+          <label for="identityFilter">Identity</label>
+          <select id="identityFilter">
+            <option value="">All Identities</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="severityFilter">Severity</label>
+          <select id="severityFilter">
+            <option value="">All Severities</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+          </select>
+        </div>
+        <button id="btnApplyRecommended" class="btn btn-primary" title="Simulate removing top recommended escalation &amp; unused edges">
+          Simulate Least-Privilege Pack
+        </button>
+        <button id="btnResetSim" class="btn btn-ghost" disabled>Reset Simulation</button>
+        <div id="healthPill" class="health-pill checking">
+          <span class="dot"></span>
+          <span id="healthText">Checking API...</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="kpi-strip" aria-label="Security Posture Metrics">
+      <article class="kpi-card">
+        <span class="kpi-label">Reachable High-Priv Actions</span>
+        <div class="kpi-value-row">
+          <strong id="kpiHighPriv">--</strong>
+          <span id="kpiHighPrivDelta" class="delta-badge hidden"></span>
+        </div>
+        <span class="kpi-sub">Identity &rarr; Sensitive Resource paths</span>
+      </article>
+      <article class="kpi-card danger">
+        <span class="kpi-label">Privilege Escalation Paths</span>
+        <div class="kpi-value-row">
+          <strong id="kpiEscalations">--</strong>
+          <span id="kpiEscalationsDelta" class="delta-badge hidden"></span>
+        </div>
+        <span class="kpi-sub">Pass-Role / Self-Mutation chains</span>
+      </article>
+      <article class="kpi-card warning">
+        <span class="kpi-label">Toxic Permission Combos</span>
+        <div class="kpi-value-row">
+          <strong id="kpiToxic">--</strong>
+          <span id="kpiToxicDelta" class="delta-badge hidden"></span>
+        </div>
+        <span class="kpi-sub">KMS+DB Exfil &amp; Audit Blinding</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Unused Permission Drift (90d)</span>
+        <div class="kpi-value-row">
+          <strong id="kpiUnused">--</strong>
+          <span id="kpiUnusedDelta" class="delta-badge hidden"></span>
+        </div>
+        <span class="kpi-sub">Over-provisioned policy bindings</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Avg Blast Exposure Score</span>
+        <div class="kpi-value-row">
+          <strong id="kpiBlast">--</strong>
+          <span id="kpiBlastDelta" class="delta-badge hidden"></span>
+        </div>
+        <span class="kpi-sub">Weighted 0&ndash;100 risk index</span>
+      </article>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Graph Panel -->
+      <section class="graph-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>Identity &rarr; Role &rarr; Permission &rarr; Resource Graph</h2>
+            <span class="hint">Click a node to trace paths &bull; Click any role/permission edge to simulate removal</span>
+          </div>
+          <div class="graph-toolbar">
+            <label class="toggle-chip">
+              <input type="checkbox" id="toggleUnusedOnly" />
+              <span>Highlight Unused (90d)</span>
+            </label>
+            <button id="btnZoomOut" class="btn btn-icon" title="Zoom Out">&minus;</button>
+            <button id="btnZoomReset" class="btn btn-icon" title="Reset View">100%</button>
+            <button id="btnZoomIn" class="btn btn-icon" title="Zoom In">+</button>
+          </div>
+        </div>
+
+        <div class="graph-legend">
+          <span class="legend-item"><i class="swatch critical"></i> Escalation / Critical</span>
+          <span class="legend-item"><i class="swatch high"></i> High Privilege</span>
+          <span class="legend-item"><i class="swatch unused"></i> Unused 90d (Dashed)</span>
+          <span class="legend-item"><i class="swatch removed"></i> Simulated Removed</span>
+          <span class="legend-item"><i class="swatch normal"></i> Active Least-Priv</span>
+        </div>
+
+        <div id="graphContainer" class="graph-container">
+          <svg id="iamGraphSvg" role="img" aria-label="Interactive Cloud IAM Permission Graph"></svg>
+          <div id="nodeInspector" class="node-inspector hidden"></div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar -->
+      <aside class="sidebar">
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="findings" role="tab" aria-selected="true">
+            Findings <span id="tabBadgeFindings" class="tab-count">0</span>
+          </button>
+          <button class="tab" data-tab="simulator" role="tab" aria-selected="false">
+            Simulator <span id="tabBadgeSim" class="tab-count">0</span>
+          </button>
+          <button class="tab" data-tab="blast" role="tab" aria-selected="false">
+            Blast Exposure
+          </button>
+        </nav>
+
+        <!-- Tab 1: Findings & Escalation Path Viewer -->
+        <div id="tab-findings" class="tab-pane active">
+          <div id="findingsList" class="card-list"></div>
+        </div>
+
+        <!-- Tab 2: Least-Privilege Simulation Controls -->
+        <div id="tab-simulator" class="tab-pane">
+          <div class="sim-summary-box" id="simComparisonBox">
+            <div class="sim-empty">
+              Select edges on the graph or toggle recommendations below to simulate least-privilege tightening without modifying the database.
+            </div>
+          </div>
+          <div class="section-subhead">
+            <h3>Active Simulated Removals</h3>
+            <button id="btnClearRemovals" class="link-btn">Clear all</button>
+          </div>
+          <div id="activeRemovalsList" class="chip-list"></div>
+
+          <div class="section-subhead">
+            <h3>Recommended Edge Tightening</h3>
+          </div>
+          <div id="recommendationsList" class="card-list"></div>
+        </div>
+
+        <!-- Tab 3: Blast Exposure Analytics -->
+        <div id="tab-blast" class="tab-pane">
+          <div class="section-subhead">
+            <h3>Identity Blast Exposure (0&ndash;100)</h3>
+          </div>
+          <div id="blastIdentitiesList" class="meter-list"></div>
+
+          <div class="section-subhead">
+            <h3>Sensitive Resource Exposure</h3>
+          </div>
+          <div id="blastResourcesList" class="meter-list"></div>
+
+          <div class="section-subhead">
+            <h3>Role Unused-Permission Drift</h3>
+          </div>
+          <div id="blastRolesList" class="meter-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>
